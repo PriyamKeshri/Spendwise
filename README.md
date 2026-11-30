@@ -1,11 +1,9 @@
 <div align="center">
 
-<img src="docs/icon.svg" width="88" alt="Spendwise icon">
-
-# Spendwise
-
-**Know where your money went without lifting a finger.**<br>
-Spendwise does the bookkeeping for you, privately, on your phone.
+<picture>
+  <source media="(max-width: 640px)" srcset="https://raw.githubusercontent.com/PriyamKeshri/Spendwise/HEAD/docs/banner-mobile.svg">
+  <img src="https://raw.githubusercontent.com/PriyamKeshri/Spendwise/HEAD/docs/banner.svg" width="100%" alt="Spendwise: know where your money went without lifting a finger. Bookkeeping from your bank SMS, privately, on your phone.">
+</picture>
 
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin 2.0](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
