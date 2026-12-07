@@ -2,31 +2,8 @@ package com.expensetracker.statement
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.io.ByteArrayOutputStream
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 class SheetReaderTest {
-
-    /** Builds a minimal .xlsx in memory: workbook, relationships, shared strings and one sheet. */
-    private fun xlsx(sheet: String, sharedStrings: String): ByteArray {
-        val parts = mapOf(
-            "[Content_Types].xml" to "<Types/>",
-            "xl/workbook.xml" to """<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Statement" sheetId="1" r:id="rId1"/></sheets></workbook>""",
-            "xl/_rels/workbook.xml.rels" to """<Relationships><Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/></Relationships>""",
-            "xl/sharedStrings.xml" to sharedStrings,
-            "xl/worksheets/sheet1.xml" to sheet,
-        )
-        val out = ByteArrayOutputStream()
-        ZipOutputStream(out).use { zip ->
-            parts.forEach { (name, content) ->
-                zip.putNextEntry(ZipEntry(name))
-                zip.write(content.toByteArray())
-                zip.closeEntry()
-            }
-        }
-        return out.toByteArray()
-    }
 
     @Test
     fun `reads shared, rich, inline and numeric cells and keeps gaps`() {
@@ -37,7 +14,7 @@ class SheetReaderTest {
             """<row r="3"><c r="A3"><v>45940.5</v></c><c r="B3" t="s"><v>3</v></c><c r="D3" t="inlineStr"><is><t>-380.00</t></is></c></row>""" +
             """</sheetData></worksheet>"""
 
-        val rows = SheetReader.read(xlsx(sheet, shared))
+        val rows = SheetReader.readSheets(xlsx(listOf("Statement" to sheet), shared)).single()
 
         assertEquals(listOf("Date", "Details", "", "Amount"), rows[0])
         assertEquals(listOf("45940.5", "Paid to Swiggy", "", "-380.00"), rows[1])
@@ -45,10 +22,22 @@ class SheetReaderTest {
     }
 
     @Test
+    fun `reads every sheet in tab order, not file order`() {
+        val sheets = listOf(
+            "Summary" to sheetXml(listOf(listOf("Total Money Paid", "- Rs.240.00"))),
+            "Passbook Payment History" to sheetXml(listOf(listOf("Date", "Amount"), listOf("02/11/2026", "-240.00"))),
+        )
+
+        val read = SheetReader.readSheets(xlsx(sheets, fileNumbers = listOf(2, 1)))
+
+        assertEquals(listOf(listOf(listOf("Total Money Paid", "- Rs.240.00")), listOf(listOf("Date", "Amount"), listOf("02/11/2026", "-240.00"))), read)
+    }
+
+    @Test
     fun `reads csv with quotes, a byte order mark and semicolons`() {
         val csv = "﻿Date;Details;Amount\n10/10/2025;\"Paid to \"\"Chai\"\"; Point\";-20\r\n\n11/10/2025;Received from Rahul;+750\n"
 
-        val rows = SheetReader.read(csv.toByteArray())
+        val rows = SheetReader.readSheets(csv.toByteArray()).single()
 
         assertEquals(listOf("Date", "Details", "Amount"), rows[0])
         assertEquals(listOf("10/10/2025", "Paid to \"Chai\"; Point", "-20"), rows[1])
@@ -58,6 +47,6 @@ class SheetReaderTest {
 
     @Test(expected = StatementFormatException::class)
     fun `explains that pdf statements can't be read`() {
-        SheetReader.read("%PDF-1.7 ...".toByteArray())
+        SheetReader.readSheets("%PDF-1.7 ...".toByteArray())
     }
 }

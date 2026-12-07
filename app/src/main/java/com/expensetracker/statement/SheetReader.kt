@@ -13,22 +13,23 @@ import javax.xml.parsers.SAXParserFactory
 class StatementFormatException(message: String) : Exception(message)
 
 /**
- * Turns a spreadsheet into rows of cell text. Reads .xlsx (a zip of XML parts, so no spreadsheet
- * library is needed) and comma, semicolon or tab separated text, including the text that some banks
- * save with an .xls name. Numeric cells keep their raw value,
+ * Turns a spreadsheet into sheets of rows of cell text. Reads .xlsx (a zip of XML parts, so no
+ * spreadsheet library is needed) and comma, semicolon or tab separated text, including the text that
+ * some banks save with an .xls name. Numeric cells keep their raw value,
  * so a date stored as an Excel serial number comes through as e.g. "45941.6".
  */
 object SheetReader {
 
     private const val MAX_PART_BYTES = 64 * 1024 * 1024
 
-    fun read(bytes: ByteArray): List<List<String>> = when {
+    /** Every sheet's rows, in tab order. A text file is a single sheet. */
+    fun readSheets(bytes: ByteArray): List<List<List<String>>> = when {
         bytes.startsWith("PK") -> readXlsx(bytes)
         bytes.size >= 2 && bytes[0] == 0xD0.toByte() && bytes[1] == 0xCF.toByte() ->
             throw StatementFormatException("Old .xls files aren't supported. Download the .xlsx version.")
         bytes.startsWith("%PDF") ->
             throw StatementFormatException("PDFs aren't supported. Download the Excel version.")
-        else -> readDelimited(bytes.decodeToString().removePrefix("﻿"))
+        else -> listOf(readDelimited(bytes.decodeToString().removePrefix("﻿")))
     }
 
     private fun ByteArray.startsWith(prefix: String): Boolean =
@@ -36,7 +37,7 @@ object SheetReader {
 
     // region xlsx
 
-    private fun readXlsx(bytes: ByteArray): List<List<String>> {
+    private fun readXlsx(bytes: ByteArray): List<List<List<String>>> {
         val parts = HashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) {
@@ -50,28 +51,31 @@ object SheetReader {
             }
         }
         val shared = parts["xl/sharedStrings.xml"]?.let(::parseSharedStrings).orEmpty()
-        val sheet = firstSheetPath(parts)?.let { parts[it] }
-            ?: parts.entries.filter { it.key.startsWith("xl/worksheets/sheet") }.minByOrNull { it.key }?.value
-            ?: throw StatementFormatException("This file has no data.")
-        return parseSheet(sheet, shared)
+        // Without a workbook part, go by file name: sheet2.xml before sheet10.xml.
+        val sheets = sheetPaths(parts).filter { it in parts }.ifEmpty {
+            parts.keys.filter { it.startsWith("xl/worksheets/sheet") }.sortedWith(compareBy({ it.length }, { it }))
+        }
+        if (sheets.isEmpty()) throw StatementFormatException("This file has no data.")
+        return sheets.map { parseSheet(parts.getValue(it), shared) }
     }
 
     /** The workbook lists sheets in tab order; its relationships file says which XML part each one is. */
-    private fun firstSheetPath(parts: Map<String, ByteArray>): String? {
-        val workbook = parts["xl/workbook.xml"] ?: return null
-        val rels = parts["xl/_rels/workbook.xml.rels"] ?: return null
-        var firstSheetId: String? = null
+    private fun sheetPaths(parts: Map<String, ByteArray>): List<String> {
+        val workbook = parts["xl/workbook.xml"] ?: return emptyList()
+        val rels = parts["xl/_rels/workbook.xml.rels"] ?: return emptyList()
+        val sheetIds = ArrayList<String>()
         val targets = HashMap<String, String>()
         parseElements(workbook) { name, attributes ->
-            if (name == "sheet" && firstSheetId == null) firstSheetId = attributes.value("id")
+            if (name == "sheet") attributes.value("id")?.let(sheetIds::add)
         }
         parseElements(rels) { name, attributes ->
             val id = attributes.value("Id")
             val target = attributes.value("Target")
             if (name == "Relationship" && id != null && target != null) targets[id] = target
         }
-        val target = firstSheetId?.let { targets[it] } ?: return null
-        return if (target.startsWith("/")) target.removePrefix("/") else "xl/" + target.removePrefix("./")
+        return sheetIds.mapNotNull(targets::get).map { target ->
+            if (target.startsWith("/")) target.removePrefix("/") else "xl/" + target.removePrefix("./")
+        }
     }
 
     private fun parseSharedStrings(xml: ByteArray): List<String> {

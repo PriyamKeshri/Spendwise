@@ -64,8 +64,15 @@ object StatementParser {
 
     private enum class Field { DATE, TIME, DETAILS, PARTY_ID, ACCOUNT, AMOUNT, DEBIT, CREDIT, DIRECTION, REF, STATUS, TAGS, NOTES }
 
+    /**
+     * Reads the first sheet that has a table of transactions. Paytm's workbook, for one, opens with a
+     * summary sheet and lists the payments on the next.
+     */
+    fun parseSheets(sheets: List<List<List<String>>>, zone: ZoneId = ZoneId.systemDefault()): ParsedStatement =
+        parse(sheets.firstOrNull { headerIndex(it) >= 0 } ?: sheets.firstOrNull().orEmpty(), zone)
+
     fun parse(rows: List<List<String>>, zone: ZoneId = ZoneId.systemDefault()): ParsedStatement {
-        val headerIndex = rows.take(HEADER_SEARCH_ROWS).indexOfFirst(::isHeader)
+        val headerIndex = headerIndex(rows)
         if (headerIndex < 0) throw StatementFormatException("Couldn't find the date and amount columns.")
         val headers = rows[headerIndex]
         val columns = HashMap<Field, Int>()
@@ -82,6 +89,10 @@ object StatementParser {
             StatementKind.UPI_APP
         }
         val statementTail = PREAMBLE_ACCOUNT.find(preamble)?.groupValues?.get(1)?.takeLast(4)
+        // Amounts stored as numbers have a minus on payments but no plus on money received.
+        val signedAmounts = columns[Field.AMOUNT]?.let { column ->
+            rows.drop(headerIndex + 1).any { row -> parseAmount(row.getOrNull(column).orEmpty())?.sign == -1 }
+        } == true
 
         val entries = ArrayList<StatementEntry>()
         var notCompleted = 0
@@ -113,6 +124,7 @@ object StatementParser {
                 credit = cell(Field.CREDIT),
                 direction = cell(Field.DIRECTION),
                 details = details,
+                unsignedIsCredit = signedAmounts,
             ) ?: run {
                 unreadable++
                 null
@@ -150,6 +162,8 @@ object StatementParser {
 
     // region Columns
 
+    private fun headerIndex(rows: List<List<String>>): Int = rows.take(HEADER_SEARCH_ROWS).indexOfFirst(::isHeader)
+
     private fun isHeader(row: List<String>): Boolean {
         val fields = row.mapNotNull(::classify).toSet()
         return fields.size >= 3 && Field.DATE in fields &&
@@ -186,14 +200,21 @@ object StatementParser {
 
     private data class Amount(val paise: Long, val sign: Int)
 
-    private fun amountAndType(amount: String, debit: String, credit: String, direction: String, details: String): Pair<TxnType, Long>? {
+    private fun amountAndType(
+        amount: String,
+        debit: String,
+        credit: String,
+        direction: String,
+        details: String,
+        unsignedIsCredit: Boolean,
+    ): Pair<TxnType, Long>? {
         parseAmount(debit)?.takeIf { it.paise > 0 }?.let { return TxnType.DEBIT to it.paise }
         parseAmount(credit)?.takeIf { it.paise > 0 }?.let { return TxnType.CREDIT to it.paise }
         val value = parseAmount(amount)?.takeIf { it.paise > 0 } ?: return null
         val type = when {
             value.sign < 0 -> TxnType.DEBIT
             value.sign > 0 -> TxnType.CREDIT
-            else -> directionOf(direction) ?: directionOf(details) ?: return null
+            else -> directionOf(direction) ?: TxnType.CREDIT.takeIf { unsignedIsCredit } ?: directionOf(details) ?: return null
         }
         return type to value.paise
     }

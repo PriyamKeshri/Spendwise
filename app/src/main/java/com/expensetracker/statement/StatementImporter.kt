@@ -40,7 +40,7 @@ class StatementImporter @Inject constructor(
     suspend fun import(uri: Uri): ImportReport = withContext(Dispatchers.IO) {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readUpTo(MAX_FILE_BYTES) }
             ?: throw StatementFormatException("Couldn't open that file.")
-        val parsed = StatementParser.parse(SheetReader.read(bytes))
+        val parsed = StatementParser.parseSheets(SheetReader.readSheets(bytes))
         if (parsed.entries.isEmpty() && parsed.skippedNotCompleted == 0 && parsed.skippedLiteTopUps == 0) {
             throw StatementFormatException("No transactions found in this file.")
         }

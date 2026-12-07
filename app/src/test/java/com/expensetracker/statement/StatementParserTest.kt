@@ -68,6 +68,64 @@ class StatementParserTest {
     }
 
     @Test
+    fun `reads Paytm's Excel file, whose first sheet is a summary`() {
+        // Made-up data in the layout of Paytm's "Download UPI Statement" → Excel.
+        val summary = sheetXml(
+            listOf(
+                listOf("Paytm Statement for", "Total Money Paid", "Total Money Received"),
+                listOf("01 NOV'26 - 30 NOV'26", "- Rs.4,589.00", "+ Rs.1,500.00"),
+                listOf("Accounts", "Payment made", "Payment received"),
+                listOf("State Bank Of India - 21", "Rs.4,589", "Rs.1,500"),
+            ),
+        )
+        val passbook = sheetXml(
+            listOf(
+                listOf(
+                    "Date", "Time", "Transaction Details", "Other Transaction Details (UPI ID or A/c No)", "Your Account",
+                    "Amount", "UPI Ref No.", "Order ID", "Remarks", "Tags", "Comment",
+                ),
+                listOf("02/11/2026", "19:09:56", "Paid to Blue Tokai Coffee", "bluetokai@icici", "State Bank Of India - 21", "-240.00", "630612345601", null, null, "# Food", null),
+                listOf("03/11/2026", "08:15:02", "Received from Rahul Kumar", "9876543210@ptsbi", "State Bank Of India - 21", "+1,500.00", "630712345602", null, "Dinner", "# Money Received", null),
+                listOf("04/11/2026", "21:40:10", "Recharge of Jio Mobile 9000000000", "paybil3066@ptybl on Paytm", "State Bank Of India - 21", "-349.00", "630812345603", "26848413096", null, "# Bill Payments", null),
+            ),
+        )
+        val bytes = xlsx(listOf("Summary" to summary, "Passbook Payment History" to passbook))
+
+        val parsed = StatementParser.parseSheets(SheetReader.readSheets(bytes), zone)
+
+        assertEquals(StatementKind.UPI_APP, parsed.kind)
+        assertEquals(3, parsed.entries.size)
+        val (coffee, fromRahul, recharge) = parsed.entries
+        assertEquals(TxnType.DEBIT, coffee.type)
+        assertEquals(24_000L, coffee.amountPaise)
+        assertEquals("Blue Tokai Coffee", coffee.counterparty)
+        assertEquals("630612345601", coffee.refNo)
+        assertEquals("SBI", coffee.bank)
+        assertEquals(listOf("Food"), coffee.tags)
+        assertEquals(LocalDateTime.of(2026, 11, 2, 19, 9, 56), localTime(coffee.timestamp))
+        assertEquals(TxnType.CREDIT, fromRahul.type)
+        assertEquals(150_000L, fromRahul.amountPaise)
+        assertEquals("paybil3066@ptybl", recharge.vpa)
+        assertEquals(listOf("Bill Payments"), recharge.tags)
+    }
+
+    @Test
+    fun `treats unsigned amounts as money received when payments carry a minus`() {
+        // As in a sheet where the amounts are stored as numbers rather than text.
+        val rows = listOf(
+            listOf("Date", "Time", "Transaction Details", "Amount"),
+            listOf("46328", "0.5", "Paid to Blinkit", "-383"),
+            listOf("46328", "0.75", "One97 Communications Limited", "100"),
+        )
+
+        val parsed = StatementParser.parse(rows, zone)
+
+        assertEquals(listOf(TxnType.DEBIT, TxnType.CREDIT), parsed.entries.map { it.type })
+        assertEquals(listOf(38_300L, 10_000L), parsed.entries.map { it.amountPaise })
+        assertEquals(LocalDateTime.of(2026, 11, 2, 18, 0), localTime(parsed.entries[1].timestamp))
+    }
+
+    @Test
     fun `reads debit and credit columns, Excel dates, and skips failed payments`() {
         val rows = listOf(
             listOf("Txn Date", "Description", "Ref No", "Debit", "Credit", "Status"),

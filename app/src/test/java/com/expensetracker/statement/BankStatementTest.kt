@@ -38,7 +38,7 @@ class BankStatementTest {
         "**This is a computer generated statement and does not require a signature",
     ).joinToString("\n")
 
-    private fun parsed() = StatementParser.parse(SheetReader.read(sbiStatement.toByteArray()), zone)
+    private fun parsed() = StatementParser.parseSheets(SheetReader.readSheets(sbiStatement.toByteArray()), zone)
 
     @Test
     fun `reads SBI's tab-separated statement despite the commas in the address`() {
